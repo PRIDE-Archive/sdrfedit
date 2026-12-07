@@ -107,16 +107,43 @@ function suggestionToTerm(s: OntologySuggestion): OntologyTerm {
           <span class="chevron">{{ showOptional() ? '−' : '+' }}</span>
         </button>
         @if (showOptional()) {
-          @if (optionalColumns().length === 0) {
+          <div class="optional-value-editor">
+            <label class="form-label" for="optional-characteristic-name">Optional characteristic</label>
+            <input
+              id="optional-characteristic-name"
+              type="text"
+              class="form-input"
+              [ngModel]="customOptionalName()"
+              (ngModelChange)="customOptionalName.set($event)"
+              placeholder="Characteristic name"
+            />
+            <div class="optional-value-editor-values">
+              <input
+                type="text"
+                class="form-input"
+                [ngModel]="customOptionalValue()"
+                (ngModelChange)="customOptionalValue.set($event)"
+                (keydown.enter)="addCustomOptionalCharacteristic(); $event.preventDefault()"
+                placeholder="Value"
+              />
+              <button
+                type="button"
+                class="add-btn"
+                (click)="addCustomOptionalCharacteristic()"
+                [disabled]="!customOptionalName().trim() || !customOptionalValue().trim()"
+                title="Add value"
+              >+</button>
+            </div>
+          </div>
+          @if (templateOptionalColumns().length === 0) {
             <div class="empty">
-              No optional characteristics for this selection. See the
-              <a href="https://sdrf.quantms.org/specification.html" target="_blank" rel="noopener">SDRF specification</a>
+              No optional characteristics for this selection. You can see more in the
+              <a href="https://github.com/bigbio/sdrf-templates" target="_blank" rel="noopener">SDRF templates</a>
               for the full column list.
             </div>
-          } @else {
-            @for (col of optionalColumns(); track col.name) {
-              <ng-container *ngTemplateOutlet="fieldTpl; context: { $implicit: col, required: false }" />
-            }
+          }
+          @for (col of optionalColumns(); track col.name) {
+            <ng-container *ngTemplateOutlet="fieldTpl; context: { $implicit: col, required: false }" />
           }
         }
       </section>
@@ -238,6 +265,14 @@ function suggestionToTerm(s: OntologySuggestion): OntologyTerm {
     .form-section { margin-bottom: 14px; padding: 12px; border: 1px solid #f3f4f6; border-radius: 10px; background: #fff; }
     .form-section.missing { border-color: #fca5a5; background: #fef2f2; }
     .form-label { display: block; font-size: 13px; font-weight: 600; color: #111827; margin-bottom: 6px; }
+    .optional-value-editor {
+      display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+      gap: 8px; align-items: end; margin: 10px 0 14px;
+      padding: 12px; border: 1px dashed #cbd5e1; border-radius: 10px; background: #f8fafc;
+    }
+    .optional-value-editor .form-label { grid-column: 1 / -1; margin: 0; }
+    .optional-value-editor-values { display: flex; gap: 8px; }
+    .optional-value-editor-values .add-btn { width: auto; min-width: 56px; padding: 0 12px; font-size: 13px; }
     .missing-tag {
       display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px;
       background: #fee2e2; color: #991b1b; font-size: 10px; font-weight: 700; text-transform: uppercase;
@@ -301,6 +336,8 @@ export class SampleCharacteristicsComponent implements OnInit {
   readonly loadError = signal<string | null>(null);
   readonly showRecommended = signal(false);
   readonly showOptional = signal(false);
+  readonly customOptionalName = signal('');
+  readonly customOptionalValue = signal('');
 
   readonly activeColumn = signal<string | null>(null);
   readonly searchResults = signal<OntologyTerm[]>([]);
@@ -328,6 +365,9 @@ export class SampleCharacteristicsComponent implements OnInit {
     (this.state().characteristicColumns || []).filter(
       c => c.requirement === 'optional' && this.isCandidateListColumn(c)
     )
+  );
+  readonly templateOptionalColumns = computed(() =>
+    this.optionalColumns().filter(column => !column.custom)
   );
 
   /** Required columns still missing at least one candidate -- for the highlighted list. */
@@ -389,6 +429,17 @@ export class SampleCharacteristicsComponent implements OnInit {
       this.wizardState.removeCharacteristicChoice(columnName, value);
     } else {
       this.wizardState.addCharacteristicChoice(columnName, value);
+    }
+  }
+
+  addCustomOptionalCharacteristic(): void {
+    const added = this.wizardState.addCustomOptionalCharacteristic(
+      this.customOptionalName(),
+      this.customOptionalValue()
+    );
+    if (added) {
+      this.customOptionalName.set('');
+      this.customOptionalValue.set('');
     }
   }
 

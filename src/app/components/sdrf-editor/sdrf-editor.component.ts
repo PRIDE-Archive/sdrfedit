@@ -172,9 +172,10 @@ const BUFFER_ROWS = 10;
               }
             </span>
             <button
-              class="btn btn-ai btn-disabled"
-              disabled
-              title="AI Assistant - Coming soon"
+              class="btn btn-ai"
+              (click)="toggleRecommendPanel()"
+              [class.btn-active]="showRecommendPanel()"
+              title="Open AI Assistant"
             >
               AI Assistant
             </button>

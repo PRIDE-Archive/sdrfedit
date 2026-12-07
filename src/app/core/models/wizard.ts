@@ -183,6 +183,7 @@ export interface WizardCharacteristicColumnMeta {
   ontologies?: string[];
   allowNotAvailable?: boolean;
   allowNotApplicable?: boolean;
+  custom?: boolean;
 }
 
 export function parseCharacteristicInnerName(columnName: string): string | null {
@@ -1239,7 +1240,9 @@ export function buildWizardExpansionRows(state: WizardState): WizardExpansionRow
   for (const file of files) {
     // Prefer run packing; fall back to legacy LF sampleIndex binding
     if (file.runId || runs.length > 0) {
-      const run = runs.find(r => r.id === file.runId) || runs[0];
+      // Unassigned files (or files of a deleted run) belong to no run: don't
+      // attribute them to the first run, which duplicated its sample's row.
+      const run = runs.find(r => r.id === file.runId);
       if (!run) continue;
       const used = getUsedChannels(run);
       for (const channel of used) {
@@ -1271,6 +1274,40 @@ export function buildWizardExpansionRows(state: WizardState): WizardExpansionRow
       fileName: file.fileName,
       role: 'sample',
       biologicalReplicate: sample?.biologicalReplicate ?? 1,
+    });
+  }
+
+  // Every sample must appear in the table. Samples whose run has no file yet
+  // (e.g. added after files were mapped) get a row with an empty file name, so
+  // they show in the preview and validation flags the missing file.
+  const covered = new Set<number>();
+  for (const row of rows) {
+    if (row.sampleIndex != null) covered.add(row.sampleIndex);
+  }
+  for (const run of runs) {
+    for (const ch of getUsedChannels(run)) {
+      if (ch.role === 'pooled') (ch.pooledSampleIndices || []).forEach(i => covered.add(i));
+    }
+  }
+  for (const sample of samples) {
+    if (covered.has(sample.index)) continue;
+    const run = runs.find(r =>
+      r.channels.some(ch => ch.role === 'sample' && ch.sampleIndex === sample.index)
+    );
+    const channel = run?.channels.find(
+      ch => ch.role === 'sample' && ch.sampleIndex === sample.index
+    );
+    rows.push({
+      rowIndex: rowIndex++,
+      sourceName: sample.sourceName || `sample_${sample.index}`,
+      sampleIndex: sample.index,
+      label: channel?.label || 'label free sample',
+      fractionId: 1,
+      technicalReplicate: 1,
+      fileName: '',
+      runId: run?.id,
+      role: 'sample',
+      biologicalReplicate: sample.biologicalReplicate ?? 1,
     });
   }
   return rows;

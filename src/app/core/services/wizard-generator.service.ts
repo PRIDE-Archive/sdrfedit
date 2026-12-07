@@ -142,10 +142,10 @@ export class WizardGeneratorService {
     for (const meta of charCols) {
       const lower = meta.name.toLowerCase();
       if (emitted.has(lower)) continue;
-      if (meta.requirement === 'recommended' && !this.hasCharacteristicOutputValue(state, meta.name)) {
-        continue;
-      }
-      if (meta.requirement !== 'required' && meta.requirement !== 'recommended') {
+      if (
+        meta.requirement !== 'required' &&
+        !this.hasCharacteristicOutputValue(state, meta.name)
+      ) {
         continue;
       }
       table.columns.push(this.createDynamicCharacteristicColumn(state, meta.name, columnPosition++));
@@ -213,6 +213,26 @@ export class WizardGeneratorService {
     return state.samples.find(s => s.index === sampleIndex);
   }
 
+  /**
+   * Per-sample value entered in the Sample Values grid (or a custom override)
+   * for a characteristic column. Matches the column name case-insensitively.
+   */
+  private sampleCharacteristic(sample: WizardSampleEntry | undefined, columnName: string): string {
+    if (!sample) return '';
+    const lower = columnName.toLowerCase();
+    const lookup = (map?: Record<string, string>): string => {
+      if (!map) return '';
+      if (map[columnName]?.trim()) return map[columnName].trim();
+      const key = Object.keys(map).find(k => k.toLowerCase() === lower);
+      return key ? map[key]?.trim() || '' : '';
+    };
+    return lookup(sample.customCharacteristics) || lookup(sample.characteristicValues);
+  }
+
+  private anySampleCharacteristic(state: WizardState, columnName: string): boolean {
+    return state.samples.some(s => !!this.sampleCharacteristic(s, columnName));
+  }
+
   /** Build modifiers from expansion rows; omit values equal to defaultValue when provided. */
   private modsFromRows(
     getValue: (row: WizardExpansionRow) => string,
@@ -254,6 +274,8 @@ export class WizardGeneratorService {
       : 'not available';
     const { modifiers } = this.modsFromRows(row => {
       const sample = this.findSample(state, row.sampleIndex);
+      const fromGrid = this.sampleCharacteristic(sample, 'characteristics[organism]');
+      if (fromGrid) return fromGrid;
       const sampleOrg = sample?.organism
         ? typeof sample.organism === 'string'
           ? sample.organism
@@ -277,6 +299,8 @@ export class WizardGeneratorService {
     const defaultValue = this.termOrStringValue(state.disease);
     const { modifiers } = this.modsFromRows(row => {
       const sample = this.findSample(state, row.sampleIndex);
+      const fromGrid = this.sampleCharacteristic(sample, 'characteristics[disease]');
+      if (fromGrid) return fromGrid;
       if (sample?.disease) {
         return typeof sample.disease === 'string'
           ? sample.disease
@@ -300,6 +324,8 @@ export class WizardGeneratorService {
     const value = this.termOrStringValue(state.organismPart);
     const { modifiers } = this.modsFromRows(row => {
       const sample = this.findSample(state, row.sampleIndex);
+      const fromGrid = this.sampleCharacteristic(sample, 'characteristics[organism part]');
+      if (fromGrid) return fromGrid;
       const samplePart = sample?.organismPart
         ? typeof sample.organismPart === 'string'
           ? sample.organismPart
@@ -338,7 +364,7 @@ export class WizardGeneratorService {
     const defaultValue = state.defaultSex || 'not available';
     const { modifiers } = this.modsFromRows(row => {
       const sample = this.findSample(state, row.sampleIndex);
-      return sample?.sex || defaultValue;
+      return this.sampleCharacteristic(sample, 'characteristics[sex]') || sample?.sex || defaultValue;
     }, defaultValue);
 
     return {
@@ -354,7 +380,7 @@ export class WizardGeneratorService {
     const defaultValue = state.defaultAge || 'not available';
     const { modifiers } = this.modsFromRows(row => {
       const sample = this.findSample(state, row.sampleIndex);
-      return sample?.age || defaultValue;
+      return this.sampleCharacteristic(sample, 'characteristics[age]') || sample?.age || defaultValue;
     }, defaultValue);
 
     return {
@@ -370,7 +396,7 @@ export class WizardGeneratorService {
     const defaultValue = state.defaultCellLine || 'not applicable';
     const { modifiers } = this.modsFromRows(row => {
       const sample = this.findSample(state, row.sampleIndex);
-      return sample?.cellLine || defaultValue;
+      return this.sampleCharacteristic(sample, 'characteristics[cell line]') || sample?.cellLine || defaultValue;
     }, defaultValue);
 
     return {
@@ -383,21 +409,33 @@ export class WizardGeneratorService {
   }
 
   private createStrainBreedColumn(state: WizardState, position: number): SdrfColumn {
+    const defaultValue = state.strainBreed || 'not available';
+    const { modifiers } = this.modsFromRows(row => {
+      const sample = this.findSample(state, row.sampleIndex);
+      return this.sampleCharacteristic(sample, 'characteristics[strain/breed]') || defaultValue;
+    }, defaultValue);
+
     return {
       name: 'characteristics[strain/breed]',
       type: 'characteristics',
-      value: state.strainBreed || 'not available',
-      modifiers: [],
+      value: defaultValue,
+      modifiers,
       columnPosition: position,
     };
   }
 
   private createDevelopmentalStageColumn(state: WizardState, position: number): SdrfColumn {
+    const defaultValue = state.developmentalStage || 'not available';
+    const { modifiers } = this.modsFromRows(row => {
+      const sample = this.findSample(state, row.sampleIndex);
+      return this.sampleCharacteristic(sample, 'characteristics[developmental stage]') || defaultValue;
+    }, defaultValue);
+
     return {
       name: 'characteristics[developmental stage]',
       type: 'characteristics',
-      value: state.developmentalStage || 'not available',
-      modifiers: [],
+      value: defaultValue,
+      modifiers,
       columnPosition: position,
     };
   }
@@ -660,39 +698,55 @@ export class WizardGeneratorService {
       case 'organism':
         return !!(
           state.organism ||
-          state.samples.some(s => !!s.organism)
+          state.samples.some(s => !!s.organism) ||
+          this.anySampleCharacteristic(state, columnName)
         );
       case 'disease':
         return !!(
           (typeof state.disease === 'string' && state.disease.trim()) ||
           (typeof state.disease === 'object' && state.disease?.label) ||
-          state.samples.some(s => !!s.disease)
+          state.samples.some(s => !!s.disease) ||
+          this.anySampleCharacteristic(state, columnName)
         );
       case 'organism part':
         return !!(
           (typeof state.organismPart === 'string' && state.organismPart.trim()) ||
           (typeof state.organismPart === 'object' && state.organismPart?.label) ||
-          state.samples.some(s => !!s.organismPart)
+          state.samples.some(s => !!s.organismPart) ||
+          this.anySampleCharacteristic(state, columnName)
         );
       case 'sex':
-        return !!(state.defaultSex || state.samples.some(s => !!s.sex));
+        return !!(
+          state.defaultSex ||
+          state.samples.some(s => !!s.sex) ||
+          this.anySampleCharacteristic(state, columnName)
+        );
       case 'age':
-        return !!(state.defaultAge?.trim() || state.samples.some(s => !!s.age?.trim()));
+        return !!(
+          state.defaultAge?.trim() ||
+          state.samples.some(s => !!s.age?.trim()) ||
+          this.anySampleCharacteristic(state, columnName)
+        );
       case 'cell line':
         return !!(
           state.defaultCellLine?.trim() ||
-          state.samples.some(s => !!s.cellLine?.trim())
+          state.samples.some(s => !!s.cellLine?.trim()) ||
+          this.anySampleCharacteristic(state, columnName)
         );
       case 'strain/breed':
-        return !!state.strainBreed?.trim();
+        return !!(
+          state.strainBreed?.trim() ||
+          this.anySampleCharacteristic(state, columnName)
+        );
       case 'developmental stage':
-        return !!state.developmentalStage?.trim();
+        return !!(
+          state.developmentalStage?.trim() ||
+          this.anySampleCharacteristic(state, columnName)
+        );
       default: {
         const def = state.dynamicColumnDefaults.find(d => d.columnName === columnName);
         if (def?.value?.trim()) return true;
-        return state.samples.some(
-          s => !!s.customCharacteristics?.[columnName]?.trim()
-        );
+        return this.anySampleCharacteristic(state, columnName);
       }
     }
   }
@@ -710,9 +764,7 @@ export class WizardGeneratorService {
       // Per spec, characteristics[sample name] always equals this row's own
       // Source Name -- never a shared candidate value copied onto every row.
       if (mirrorsSourceName) return sample?.sourceName?.trim() || defaultValue;
-      const override = sample?.customCharacteristics?.[columnName]?.trim();
-      const fromChoices = sample?.characteristicValues?.[columnName]?.trim();
-      return override || fromChoices || defaultValue;
+      return this.sampleCharacteristic(sample, columnName) || defaultValue;
     }, defaultValue);
 
     return {

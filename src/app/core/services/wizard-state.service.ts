@@ -376,12 +376,43 @@ export class WizardStateService {
     } else {
       this._state.update(st => {
         const allSamples = st.samples.map(sample => sample.index);
-        return {
-          ...st,
-          msRuns: normalizeMsRunKits(st.msRuns || [], st.labelConfigId || 'lf').map(
-            run => ({ ...run, sampleIndices: allSamples })
-          ),
-        };
+        const kitId = st.labelConfigId || 'lf';
+        // Drop bindings to samples that were removed since the runs were packed.
+        const runs: WizardMsRun[] = normalizeMsRunKits(st.msRuns || [], kitId).map(run => ({
+          ...run,
+          sampleIndices: allSamples,
+          channels: pruneChannelsToSamples(run.channels, allSamples).map(ch => ({ ...ch })),
+        }));
+
+        // Samples added after the runs were created are not bound to any channel,
+        // so they would never produce a row. Bind them: first into free channels
+        // of existing runs, then into new runs.
+        const bound = new Set<number>();
+        for (const run of runs) {
+          for (const ch of run.channels) {
+            if (ch.role === 'sample' && ch.sampleIndex != null) bound.add(ch.sampleIndex);
+            if (ch.role === 'pooled') (ch.pooledSampleIndices || []).forEach(i => bound.add(i));
+          }
+        }
+        const unbound = st.samples.filter(sample => !bound.has(sample.index));
+        for (const run of runs) {
+          for (const ch of run.channels) {
+            if (unbound.length === 0) break;
+            if (ch.role !== 'empty') continue;
+            ch.role = 'sample';
+            ch.sampleIndex = unbound.shift()!.index;
+          }
+        }
+        if (unbound.length > 0) {
+          const extra = packSamplesIntoRuns(unbound, resolveWizardLabels(st), [], kitId);
+          extra.forEach((run, i) => {
+            run.name = `Run ${runs.length + i + 1}`;
+            run.sampleIndices = allSamples;
+          });
+          runs.push(...extra);
+        }
+
+        return { ...st, msRuns: runs };
       });
     }
   }
@@ -478,7 +509,57 @@ export class WizardStateService {
       allowNotApplicable: c.allowNotApplicable,
     }));
 
+    for (const column of state.characteristicColumns || []) {
+      if (
+        column.custom &&
+        !meta.some(existing => existing.name.toLowerCase() === column.name.toLowerCase())
+      ) {
+        meta.push(column);
+      }
+    }
+
     this._state.update(s => ({ ...s, characteristicColumns: meta }));
+  }
+
+  addCustomOptionalCharacteristic(name: string, value: string): string | null {
+    const trimmedName = name.trim();
+    const trimmedValue = value.trim();
+    if (!trimmedName || !trimmedValue) return null;
+
+    const columnName = /^characteristics\[/i.test(trimmedName)
+      ? trimmedName
+      : `characteristics[${trimmedName}]`;
+    let acceptedColumnName: string | null = null;
+
+    this._state.update(s => {
+      const columns = [...(s.characteristicColumns || [])];
+      const existing = columns.find(
+        column => column.name.toLowerCase() === columnName.toLowerCase()
+      );
+      if (existing) {
+        if (existing.requirement !== 'optional') return s;
+        acceptedColumnName = existing.name;
+        return s;
+      }
+
+      acceptedColumnName = columnName;
+      return {
+        ...s,
+        characteristicColumns: [
+          ...columns,
+          {
+            name: columnName,
+            description: '',
+            requirement: 'optional',
+            custom: true,
+          },
+        ],
+      };
+    });
+
+    if (!acceptedColumnName) return null;
+    this.addCharacteristicChoice(acceptedColumnName, trimmedValue);
+    return acceptedColumnName;
   }
 
   addCharacteristicChoice(
